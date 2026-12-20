@@ -1,58 +1,122 @@
 import math
-from pathlib import Path
 from docling_core.types.doc import BoundingBox as DoclingBoundingBox
 from docling.datamodel.document import ConversionResult
 from docling_core.types.doc.base import CoordOrigin
+from docling_core.types.doc.items.table.table import TableItem
 
 from bounding_box import BoundingBox
 from document import Document, DocumentElement, DocumentMetadata
 from element_type import ElementType
-from inspector import detect_encoding, detect_format, is_text
 from models import DocumentProfile
+from table_cell import TableCell, TableData
+
+from docling_core.types.doc.items.table.table_data import TableCell as DoclingTableCell
 
 
 class DoclingAdapter:
 
+    ELEMENT_MAPPING = {
+        "title": ElementType.TITLE,
+        "section_header": ElementType.HEADING,
+        "text": ElementType.PARAGRAPH,
+        "paragraph": ElementType.PARAGRAPH,
+        "list": ElementType.LIST,
+        "list_item": ElementType.LIST,
+        "table": ElementType.TABLE,
+        "picture": ElementType.IMAGE,
+        "caption": ElementType.CAPTION,
+        "code": ElementType.CODE,
+        "formula": ElementType.EQUATION,
+    }
 
-def adapt_bbox(
-    self,
-    bbox: DoclingBoundingBox,
-    page_width: float,
-    page_height: float
-) -> BoundingBox | None:
+    def adapt_table_cell(
+        self,
+        cell: DoclingTableCell,
+        page_width: float | None = None,
+        page_height: float | None = None
+    ) -> TableCell:
 
-    if not (
-        math.isfinite(page_width)
-        and math.isfinite(page_height)
-        and page_width > 0
-        and page_height > 0
-    ):
-        return None
+        bbox = None
 
-    x0 = bbox.l / page_width
-    x1 = bbox.r / page_width
+        if (
+            cell.bbox is not None
+            and page_width is not None
+            and page_height is not None
+        ):
+            bbox = self.adapt_bbox(
+                cell.bbox,
+                page_width,
+                page_height
+            )
 
-    if bbox.coord_origin == CoordOrigin.BOTTOMLEFT:
-        y0 = (page_height - bbox.t) / page_height
-        y1 = (page_height - bbox.b) / page_height
+        return TableCell(
+            text=cell.text,
+            row_index=cell.start_row_offset_idx,
+            column_index=cell.start_col_offset_idx,
 
-    elif bbox.coord_origin == CoordOrigin.TOPLEFT:
-        y0 = bbox.t / page_height
-        y1 = bbox.b / page_height
+            row_span=cell.row_span,
+            column_span=cell.col_span,
 
-    else:
-        return None
+            is_column_header=cell.column_header,
+            is_row_header=cell.row_header,
+            is_row_section=cell.row_section,
 
-    try:
-        return BoundingBox(
-            x0=x0,
-            y0=y0,
-            x1=x1,
-            y1=y1
+            bbox=bbox
         )
 
-    except ValueError:
-        return None
+    def adapt_table(
+        self,
+        item: TableItem,
+        page_width: float | None = None,
+        page_height: float | None = None
+    ) -> TableData:
+
+        return TableData(
+            cells=[self.adapt_table_cell(cell, page_width, page_height)
+                   for cell in item.data.table_cells],
+            row_count=item.data.num_rows,
+            column_count=item.data.num_cols
+        )
+
+    def adapt_bbox(
+        self,
+        bbox: DoclingBoundingBox,
+        page_width: float,
+        page_height: float
+    ) -> BoundingBox | None:
+
+        if not (
+            math.isfinite(page_width)
+            and math.isfinite(page_height)
+            and page_width > 0
+            and page_height > 0
+        ):
+            return None
+
+        x0 = bbox.l / page_width
+        x1 = bbox.r / page_width
+
+        if bbox.coord_origin == CoordOrigin.BOTTOMLEFT:
+            y0 = (page_height - bbox.t) / page_height
+            y1 = (page_height - bbox.b) / page_height
+
+        elif bbox.coord_origin == CoordOrigin.TOPLEFT:
+            y0 = bbox.t / page_height
+            y1 = bbox.b / page_height
+
+        else:
+            return None
+
+        try:
+            return BoundingBox(
+                x0=x0,
+                y0=y0,
+                x1=x1,
+                y1=y1
+            )
+
+        except ValueError:
+            return None
 
     def adapt_metadata(
         self,
@@ -71,18 +135,7 @@ def adapt_bbox(
         label: str
     ) -> ElementType | None:
 
-        mapping = {
-            "title": ElementType.TITLE,
-            "section_header": ElementType.HEADING,
-            "text": ElementType.PARAGRAPH,
-            "paragraph": ElementType.PARAGRAPH,
-            "list": ElementType.LIST,
-            "list_item": ElementType.LIST,
-            "table": ElementType.TABLE,
-            "picture": ElementType.IMAGE
-        }
-
-        return mapping.get(label)
+        return self.ELEMENT_MAPPING.get(label)
 
     def adapt(
         self,
@@ -98,6 +151,10 @@ def adapt_bbox(
             with_groups=False,
             traverse_pictures=False
         ):
+            page_width = None
+            page_height = None
+
+            provenance = getattr(item, "prov", None)
 
             label = getattr(item, "label", None)
             label = getattr(label, "value", label)
@@ -107,27 +164,35 @@ def adapt_bbox(
             if element_type is None:
                 continue
 
-            content = getattr(item, "text", "")
-
-            provenance = getattr(item, "prov", None)
-
             page = None
             bbox = None
 
             if provenance:
                 prov = provenance[0]
-
                 page = prov.page_no
-                bbox = prov.bbox
 
                 page_data = result.document.pages.get(page)
 
-                if page_data is not None:
-                    normalize_bbox = self.adapt_bbox(
-                        bbox=bbox,
-                        page_width=page_data.size.width,
-                        page_height=page_data.size.height
+                if page_data is not None and page_data.size:
+                    page_width = page_data.size.width
+                    page_height = page_data.size.height
+
+                    bbox = self.adapt_bbox(
+                        bbox=prov.bbox,
+                        page_width=page_width,
+                        page_height=page_height
                     )
+
+            content: str | TableData
+
+            if isinstance(item, TableItem):
+                content = self.adapt_table(
+                    item,
+                    page_width,
+                    page_height
+                )
+            else:
+                content = getattr(item, "text", "")
 
             reading_order = len(elements)
 
@@ -143,7 +208,7 @@ def adapt_bbox(
                     content=content,
                     page=page,
                     reading_order=reading_order,
-                    bbox=normalize_bbox,
+                    bbox=bbox,
                     metadata=element_metadata
                 )
             )
