@@ -7,7 +7,7 @@ from docling_core.types.doc.items.table.table import TableItem
 from bounding_box import BoundingBox
 from document import Document, DocumentElement, DocumentMetadata
 from element_type import ElementType
-from models import DocumentProfile
+from document_profile import DocumentProfile
 from table_cell import TableCell, TableData
 
 from docling_core.types.doc.items.table.table_data import TableCell as DoclingTableCell
@@ -137,20 +137,56 @@ class DoclingAdapter:
 
         return self.ELEMENT_MAPPING.get(label)
 
+    def resolve_parent_id(
+        self,
+        parent_ref: str | None,
+        reference_map: dict[str, str],
+        source_parents: dict[str, str | None]
+    ) -> str | None:
+        visited: set[str] = set()
+
+        while parent_ref is not None:
+
+            if parent_ref in visited:
+                return None
+
+            if parent_ref in reference_map:
+                return reference_map[parent_ref]
+
+            visited.add(parent_ref)
+
+            parent_ref = source_parents.get(parent_ref)
+
+        return None
+
     def adapt(
         self,
         profile: DocumentProfile,
         result: ConversionResult
     ) -> Document:
 
+        reference_map: dict[str, str] = {}
+        source_parents: dict[str, str | None] = {}
+
         document_metadata = self.adapt_metadata(result, profile)
 
         elements: list[DocumentElement] = []
 
         for item, level in result.document.iterate_items(
-            with_groups=False,
-            traverse_pictures=False
+            with_groups=True,
+            traverse_pictures=True
         ):
+
+            source_ref = item.self_ref
+
+            parent_ref = (
+                item.parent.cref
+                if item.parent is not None
+                else None
+            )
+
+            source_parents[source_ref] = parent_ref
+
             page_width = None
             page_height = None
 
@@ -199,18 +235,35 @@ class DoclingAdapter:
             element_metadata = {
                 "source_type": type(item).__name__,
                 "source_label": label,
-                "level": level
+                "tree_level": level,
+                "heading_level": getattr(item, "level", None),
+                "source_ref": source_ref,
+                "source_parent_ref": parent_ref
             }
 
-            elements.append(
-                DocumentElement(
-                    element_type=element_type,
-                    content=content,
-                    page=page,
-                    reading_order=reading_order,
-                    bbox=bbox,
-                    metadata=element_metadata
-                )
+            element = DocumentElement(
+                element_type=element_type,
+                content=content,
+                page=page,
+                reading_order=reading_order,
+                bbox=bbox,
+                metadata=element_metadata
+            )
+
+            reference_map[source_ref] = element.id
+
+            elements.append(element)
+
+        for element in elements:
+
+            parent_ref = element.metadata.get(
+                "source_parent_ref"
+            )
+
+            element.parent_id = self.resolve_parent_id(
+                parent_ref=parent_ref,
+                reference_map=reference_map,
+                source_parents=source_parents
             )
 
         return Document(

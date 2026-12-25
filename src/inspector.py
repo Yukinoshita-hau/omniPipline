@@ -3,9 +3,7 @@ from pathlib import Path
 from unicodedata import category
 from zipfile import BadZipFile, ZipFile
 
-from models import DocumentProfile
-from parsers.router import ParserRouter
-from parsers.txt_parser import TxtParser
+from document_profile import DocumentProfile
 
 
 def is_text(data: bytes, encoding: str) -> bool:
@@ -128,27 +126,3 @@ def inspect_document(
     )
 
     return document
-
-
-path = Path(
-    "../data/manga_bot_brand_faq_policies_catalog.txt"
-)
-
-data = path.read_bytes()
-
-profile = inspect_document(path, data)
-
-router = ParserRouter()
-router.register("txt", TxtParser())
-
-document = router.parse(data, profile)
-
-print(document.metadata)
-print("Elements:", len(document.elements))
-
-for element in document.elements[:10]:
-    print(
-        element.reading_order,
-        element.element_type,
-        element.content
-    )

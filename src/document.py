@@ -27,7 +27,7 @@ class DocumentElement:
     bbox: BoundingBox | None = None
 
     parent_id: str | None = None
-    region_id: str | None = None
+    section_path: list[str] = field(default_factory=list)
 
     metadata: dict = field(default_factory=dict)
 
@@ -36,3 +36,5 @@ class DocumentElement:
 class Document:
     metadata: DocumentMetadata
     elements: list[DocumentElement]
+
+    id: str = field(default_factory=lambda: str(uuid4()))
